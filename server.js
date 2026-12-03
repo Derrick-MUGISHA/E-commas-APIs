@@ -45,12 +45,15 @@ app.set('trust proxy', 1); // behind a load balancer / reverse proxy in producti
 app.disable('x-powered-by');
 app.use(helmet({ contentSecurityPolicy: false }));
 // Auth uses httpOnly cookies, so CORS must name the allowed origins and allow credentials.
-const allowedOrigins = process.env.CORS_ORIGIN
+// CORS_ORIGIN=* opens the API to every website (each caller's origin is echoed back, since browsers
+// reject a literal "*" together with cookies). A comma-separated list restricts it to those sites.
+const openCors = process.env.CORS_ORIGIN?.trim() === '*';
+const allowedOrigins = process.env.CORS_ORIGIN && !openCors
   ? process.env.CORS_ORIGIN.split(',').map((o) => o.trim()).filter(Boolean)
   : null;
 app.use(cors({
   // No list: reflect the caller's origin in development, same-origin only in production.
-  origin: allowedOrigins || process.env.NODE_ENV !== 'production',
+  origin: openCors || allowedOrigins || process.env.NODE_ENV !== 'production',
   credentials: true,
 }));
 app.use(cookieParser());

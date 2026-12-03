@@ -104,7 +104,7 @@ Templates: `.env.example` (development) and `.env.production.example` (productio
 | `COOKIE_SECURE` | No | `true` in production | Send auth cookies over HTTPS only |
 | `COOKIE_SAMESITE` | No | `lax` | Use `none` when the frontend is on a different site than the API |
 | `COOKIE_DOMAIN` | No | none | e.g. `.example.com` to share cookies across subdomains |
-| `CORS_ORIGIN` | Recommended | any origin in dev, same-origin in production | Comma-separated list of allowed frontend URLs (needed for cookie auth from another origin; other origins are refused on POST/PUT/PATCH/DELETE) |
+| `CORS_ORIGIN` | Recommended | any origin in dev, same-origin in production | Comma-separated list of allowed frontend URLs, or `*` to allow any website. With a list, other origins are refused on POST/PUT/PATCH/DELETE |
 | `PORT` | No | `3000` | HTTP port |
 | `NODE_ENV` | No | `development` | Set to `production` in production |
 | `API_BASE_URL` | No | current host | Public URL shown in Swagger |
