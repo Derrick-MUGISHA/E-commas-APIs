@@ -30,6 +30,9 @@ if (isProd) {
   if (!process.env.BREVO_API_KEY) warnings.push('BREVO_API_KEY is empty: verification codes and password reset emails cannot be sent.');
   if (!process.env.MAIL_FROM_EMAIL) warnings.push('MAIL_FROM_EMAIL is empty: set it to a sender verified in Brevo.');
   if (!process.env.CORS_ORIGIN) warnings.push('CORS_ORIGIN is empty: only same-origin browser requests can use the auth cookies.');
+  if (process.env.CORS_ORIGIN?.trim() === '*' && (process.env.COOKIE_SAMESITE || 'lax').toLowerCase() === 'none') {
+    warnings.push('CORS_ORIGIN=* with COOKIE_SAMESITE=none lets any website act as a logged-in user. List your frontend origins instead.');
+  }
   if (process.env.COOKIE_SECURE === 'false') warnings.push('COOKIE_SECURE=false: auth cookies will be sent over plain HTTP.');
   if (!process.env.CLOUDINARY_CLOUD_NAME || !process.env.CLOUDINARY_API_KEY || !process.env.CLOUDINARY_API_SECRET) {
     warnings.push('Cloudinary is not configured: product image uploads are disabled.');
