@@ -1,6 +1,16 @@
 #!/bin/sh
 set -e
 
+# No DATABASE_URL given: build one for the bundled Postgres service from POSTGRES_* (credentials URL-encoded).
+if [ -z "${DATABASE_URL:-}" ] && [ -n "${POSTGRES_HOST:-}" ]; then
+  DATABASE_URL="$(node -e '
+    const e = encodeURIComponent, v = process.env;
+    const auth = e(v.POSTGRES_USER || "postgres") + ":" + e(v.POSTGRES_PASSWORD || "");
+    process.stdout.write("postgresql://" + auth + "@" + v.POSTGRES_HOST + ":" + (v.POSTGRES_PORT || 5432) + "/" + e(v.POSTGRES_DB || "postgres") + "?schema=public");
+  ')"
+  export DATABASE_URL
+fi
+
 # Apply pending database migrations (safe to run on every start)
 if [ "${RUN_MIGRATIONS:-true}" = "true" ]; then
   echo "Applying database migrations..."

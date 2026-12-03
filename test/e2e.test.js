@@ -3,16 +3,18 @@
 /**
  * End-to-end API test against a running server with a seeded database.
  *
- *   API_URL=http://localhost:3000 ADMIN_EMAIL=admin@admin.com ADMIN_PASSWORD=admin123 npm test
+ *   API_URL=http://localhost:3000 npm test
+ *
+ * The admin login comes from ADMIN_EMAIL / ADMIN_PASSWORD, or SEED_ADMIN_EMAIL / SEED_ADMIN_PASSWORD in .env.
+ * Test accounts get random passwords generated per run.
  *
  * Skipped when API_URL is not set.
  */
+const crypto = require('crypto');
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 
 const API = process.env.API_URL;
-const ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'admin@admin.com';
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'admin123';
 const opts = { skip: API ? false : 'set API_URL to run the e2e tests' };
 
 // `token` is a session (cookie jar) from login(); responses update it like a browser would.
@@ -53,6 +55,15 @@ const FOUR_VIEWS = ['FRONT', 'BACK', 'LEFT', 'RIGHT'].map(img);
 // Load .env first so codes are hashed with the same JWT_SECRET as the server.
 if (API) require('../src/config/env');
 const { hashOtp, hashToken } = require('../src/utils/jwt');
+
+// No credentials in the source: the admin login comes from the environment, test users get random passwords.
+const ADMIN_EMAIL = process.env.ADMIN_EMAIL || process.env.SEED_ADMIN_EMAIL || 'admin@admin.com';
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || process.env.SEED_ADMIN_PASSWORD;
+const newPassword = () => `Tp${crypto.randomBytes(9).toString('base64url')}7`; // letter + digit, 8+ chars
+const PW = newPassword();
+const PW_RESET = newPassword();
+const PW_OTHER = newPassword();
+const PW_FINAL = newPassword();
 let prisma;
 const db = () => (prisma ||= require('../src/config/db'));
 
@@ -84,7 +95,7 @@ let admin, user, categoryId, simpleProduct, variantProduct;
 before(async () => {
   if (!API) return;
   admin = await login(ADMIN_EMAIL, ADMIN_PASSWORD);
-  user = await registerVerified(`e2e_${Date.now()}@example.com`, 'password123');
+  user = await registerVerified(`e2e_${Date.now()}@example.com`, PW);
 });
 
 after(async () => { if (prisma) await prisma.$disconnect(); });
@@ -98,7 +109,7 @@ test('health and docs', opts, async () => {
 });
 
 test('auth: admin and user tokens, profile, bad login', opts, async () => {
-  assert.ok(admin, 'admin login failed: check ADMIN_EMAIL / ADMIN_PASSWORD');
+  assert.ok(admin, 'admin login failed: set ADMIN_EMAIL / ADMIN_PASSWORD (or SEED_ADMIN_* in .env)');
   assert.ok(user);
   const me = await call('GET', '/api/auth/users/me', { token: user });
   assert.equal(me.status, 200);
@@ -308,16 +319,16 @@ test('marketplace: shops at registration, seller ownership, users admin, dummy p
   const stockOf = async (id) => (await call('GET', `/api/public/products/${id}`)).body.data?.product?.stock;
 
   // --- Shops created at registration ---
-  const noShop = await call('POST', '/api/auth/users/register', { body: { email: `s0_${ts}@example.com`, password: 'password123', role: 'SELLER' } });
+  const noShop = await call('POST', '/api/auth/users/register', { body: { email: `s0_${ts}@example.com`, password: PW, role: 'SELLER' } });
   assert.equal(noShop.status, 422, 'a seller must name their shop');
   const shopName = `Shop ${ts}`;
-  const seller = await registerVerified(`s1_${ts}@example.com`, 'password123', { role: 'SELLER', shopName, shopDescription: 'Hand-made goods' });
+  const seller = await registerVerified(`s1_${ts}@example.com`, PW, { role: 'SELLER', shopName, shopDescription: 'Hand-made goods' });
   const me = await call('GET', '/api/auth/users/me', { token: seller });
   assert.equal(me.body.data.user.role, 'SELLER');
   assert.equal(me.body.data.user.shop.name, shopName);
-  const dupShop = await call('POST', '/api/auth/users/register', { body: { email: `s2_${ts}@example.com`, password: 'password123', role: 'SELLER', shopName: shopName.toUpperCase() } });
+  const dupShop = await call('POST', '/api/auth/users/register', { body: { email: `s2_${ts}@example.com`, password: PW, role: 'SELLER', shopName: shopName.toUpperCase() } });
   assert.equal(dupShop.status, 409, 'shop names are unique');
-  const rival = await registerVerified(`s3_${ts}@example.com`, 'password123', { role: 'SELLER', shopName: `Rival ${ts}` });
+  const rival = await registerVerified(`s3_${ts}@example.com`, PW, { role: 'SELLER', shopName: `Rival ${ts}` });
 
   const myShop = await call('GET', '/api/shops/me', { token: seller });
   assert.equal(myShop.status, 200);
@@ -325,7 +336,7 @@ test('marketplace: shops at registration, seller ownership, users admin, dummy p
   const slug = myShop.body.data.shop.slug;
 
   // An existing customer can open a shop later and becomes a SELLER.
-  const later = await registerVerified(`s4_${ts}@example.com`, 'password123');
+  const later = await registerVerified(`s4_${ts}@example.com`, PW);
   const opened = await call('POST', '/api/shops', { token: later, body: { name: `Later ${ts}` } });
   assert.equal(opened.status, 201);
   assert.equal((await call('GET', '/api/auth/users/me', { token: later })).body.data.user.role, 'SELLER');
@@ -461,18 +472,18 @@ test('marketplace: shops at registration, seller ownership, users admin, dummy p
 test('auth flow: cookies, refresh rotation, reuse detection, logout, reset, change password', opts, async () => {
   const email = `auth_${Date.now()}@example.com`;
   const jar = {};
-  const reg = await call('POST', '/api/auth/users/register', { token: jar, body: { email, password: 'password123' } });
+  const reg = await call('POST', '/api/auth/users/register', { token: jar, body: { email, password: PW } });
   assert.equal(reg.status, 201);
   assert.deepEqual(reg.body.data, { verificationRequired: true }, 'only a confirmation flag in the body');
   assert.ok(!jar.access_token, 'no session before the email is verified');
 
   // Registering a taken email gives the identical answer.
-  const again = await call('POST', '/api/auth/users/register', { body: { email: ADMIN_EMAIL, password: 'password123' } });
+  const again = await call('POST', '/api/auth/users/register', { body: { email: ADMIN_EMAIL, password: PW } });
   assert.equal(again.status, 201);
   assert.equal(again.body.message, reg.body.message);
 
   // Unverified login is refused with a signal (and a new code is emailed).
-  const early = await call('POST', '/api/auth/users/login', { body: { email, password: 'password123' } });
+  const early = await call('POST', '/api/auth/users/login', { body: { email, password: PW } });
   assert.equal(early.status, 403);
   assert.equal(early.body.code, 'EMAIL_NOT_VERIFIED');
   assert.deepEqual(early.body.data, { verificationRequired: true });
@@ -514,7 +525,7 @@ test('auth flow: cookies, refresh rotation, reuse detection, logout, reset, chan
   assert.equal((await call('POST', '/api/auth/users/refresh', { token: { ...jar } })).status, 401, 'family revoked');
 
   // Logout revokes this device's refresh token and clears cookies.
-  const dev = await login(email, 'password123');
+  const dev = await login(email, PW);
   const devRefresh = dev.refresh_token;
   const out = await call('POST', '/api/auth/users/logout', { token: dev });
   assert.deepEqual(out.body.data, { loggedOut: true });
@@ -522,8 +533,8 @@ test('auth flow: cookies, refresh rotation, reuse detection, logout, reset, chan
   assert.equal((await call('POST', '/api/auth/users/refresh', { token: { refresh_token: devRefresh } })).status, 401);
 
   // Bearer header still works for non-browser clients; logout-all kills issued access tokens.
-  const a = await login(email, 'password123');
-  const b = await login(email, 'password123');
+  const a = await login(email, PW);
+  const b = await login(email, PW);
   const bearerOnly = await fetch(`${API}/api/auth/users/me`, { headers: { Authorization: `Bearer ${b.access_token}` } });
   assert.equal(bearerOnly.status, 401, 'tokens are only accepted from the cookie');
   const sessions = (await call('GET', '/api/auth/users/sessions', { token: a })).body.data.sessions;
@@ -536,7 +547,7 @@ test('auth flow: cookies, refresh rotation, reuse detection, logout, reset, chan
   assert.equal((await call('POST', '/api/auth/users/refresh', { token: b })).status, 401);
 
   // Forgot / reset password (token is single-use and signs everyone out).
-  const c = await login(email, 'password123');
+  const c = await login(email, PW);
   const unknown = await call('POST', '/api/auth/users/forgot-password', { body: { email: `nobody_${email}` } });
   assert.equal(unknown.status, 200);
   const fp = await call('POST', '/api/auth/users/forgot-password', { body: { email } });
@@ -549,20 +560,20 @@ test('auth flow: cookies, refresh rotation, reuse detection, logout, reset, chan
   await db().passwordResetToken.create({
     data: { tokenHash: hashToken(resetToken), userId, expiresAt: new Date(Date.now() + 60000) },
   });
-  assert.equal((await call('POST', '/api/auth/users/reset-password', { body: { token: resetToken, password: 'newpass456' } })).status, 200);
-  assert.equal((await call('POST', '/api/auth/users/reset-password', { body: { token: resetToken, password: 'again789x' } })).status, 400);
+  assert.equal((await call('POST', '/api/auth/users/reset-password', { body: { token: resetToken, password: PW_RESET } })).status, 200);
+  assert.equal((await call('POST', '/api/auth/users/reset-password', { body: { token: resetToken, password: PW_OTHER } })).status, 400);
   assert.equal((await call('GET', '/api/auth/users/me', { token: c })).status, 401);
-  assert.equal(await login(email, 'password123'), undefined);
+  assert.equal(await login(email, PW), undefined);
 
   // Change password keeps this device signed in and signs the others out.
-  const d = await login(email, 'newpass456');
-  const e = await login(email, 'newpass456');
-  const wrong = await call('POST', '/api/auth/users/change-password', { token: d, body: { currentPassword: 'nope', newPassword: 'final999x' } });
+  const d = await login(email, PW_RESET);
+  const e = await login(email, PW_RESET);
+  const wrong = await call('POST', '/api/auth/users/change-password', { token: d, body: { currentPassword: 'nope', newPassword: PW_FINAL } });
   assert.equal(wrong.status, 400);
-  assert.equal((await call('POST', '/api/auth/users/change-password', { token: d, body: { currentPassword: 'newpass456', newPassword: 'final999x' } })).status, 200);
+  assert.equal((await call('POST', '/api/auth/users/change-password', { token: d, body: { currentPassword: PW_RESET, newPassword: PW_FINAL } })).status, 200);
   assert.equal((await call('GET', '/api/auth/users/me', { token: d })).status, 200);
   assert.equal((await call('GET', '/api/auth/users/me', { token: e })).status, 401);
-  assert.ok(await login(email, 'final999x'));
+  assert.ok(await login(email, PW_FINAL));
 });
 
 test('validation and safety: 422 on bad body, 409 on deleting ordered product, 404 route', opts, async () => {
