@@ -15,13 +15,6 @@ const router = express.Router();
 
 /**
  * @swagger
- * tags:
- *   name: Categories
- *   description: Category management (Public & Admin)
- */
-
-/**
- * @swagger
  * /api/categories:
  *   get:
  *     summary: Fetch all categories
@@ -50,7 +43,7 @@ router.get('/', getCategories);
  *     summary: Create a new category (Admin)
  *     tags: [Categories]
  *     security:
- *       - BearerAuth: []
+ *       - CookieAuth: []
  *     requestBody:
  *       required: true
  *       content:
@@ -76,7 +69,7 @@ router.post(
  *     summary: Update an existing category (Admin)
  *     tags: [Categories]
  *     security:
- *       - BearerAuth: []
+ *       - CookieAuth: []
  *     parameters:
  *       - in: path
  *         name: id
@@ -108,7 +101,7 @@ router.put(
  *     summary: Remove a category (Admin)
  *     tags: [Categories]
  *     security:
- *       - BearerAuth: []
+ *       - CookieAuth: []
  *     parameters:
  *       - in: path
  *         name: id

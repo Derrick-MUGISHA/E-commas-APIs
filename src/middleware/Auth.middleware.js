@@ -1,34 +1,46 @@
 'use strict';
 
-const { verifyToken } = require('../utils/jwt');
+const { verifyAccessToken } = require('../utils/jwt');
+const { ACCESS_COOKIE } = require('../utils/cookies');
 const { sendError } = require('../utils/response');
 const prisma = require('../config/db');
 
 const authenticate = async (req, res, next) => {
+  // The access token is only accepted from its httpOnly cookie.
+  const token = req.cookies?.[ACCESS_COOKIE];
+  if (!token) return sendError(res, 'Authentication required.', 401);
+
+  let decoded;
   try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return sendError(res, 'Access denied. No token provided.', 401);
+    decoded = verifyAccessToken(token);
+  } catch (err) {
+    // `code` tells the client to call POST /api/auth/users/refresh and retry.
+    const expired = err.name === 'TokenExpiredError';
+    return res.status(401).json({
+      success: false,
+      message: expired ? 'Session expired.' : 'Authentication required.',
+      code: expired ? 'TOKEN_EXPIRED' : 'TOKEN_INVALID',
+    });
+  }
+
+  try {
+    const user = await prisma.user.findUnique({ where: { id: decoded.sub } });
+    // tokenVersion changes on logout-all / password change / reset, revoking older tokens.
+    if (!user || user.tokenVersion !== decoded.tv) {
+      return res.status(401).json({ success: false, message: 'Authentication required.', code: 'TOKEN_REVOKED' });
     }
-
-    const token = authHeader.split(' ')[1];
-    const decoded = verifyToken(token);
-
-    const user = await prisma.user.findUnique({ where: { id: decoded.id } });
-    if (!user) return sendError(res, 'User not found.', 401);
-
-    req.user = user;
+    const { password, ...safeUser } = user;
+    req.user = safeUser; // role is read from the database, so role changes apply immediately
     next();
   } catch (err) {
-    return sendError(res, 'Invalid or expired token.', 401);
+    next(err);
   }
 };
 
 const requireRole = (...roles) => (req, res, next) => {
-  if (!req.user) return sendError(res, 'Unauthenticated.', 401);
-  if (!roles.includes(req.user.role)) {
-    return sendError(res, `Access denied. Requires role: ${roles.join(' or ')}.`, 403);
-  }
+  if (!req.user) return sendError(res, 'Authentication required.', 401);
+  // Don't tell callers which role would have been accepted.
+  if (!roles.includes(req.user.role)) return sendError(res, 'Access denied.', 403);
   next();
 };
 

@@ -3,7 +3,7 @@ generator client {
 }
 
 datasource db {
-  provider = "mongodb"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 
@@ -13,26 +13,43 @@ enum Role {
   SELLER
 }
 
-model Category {
-  id          String   @id @default(auto()) @map("_id") @db.ObjectId
-  name        String   @unique
-  description String?
-  products    Product[]
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+enum OrderStatus {
+  CART
+  PENDING
+  PAID
+  SHIPPED
+  DELIVERED
+  CANCELLED
 }
 
-model Log {
-  id        String   @id @default(auto()) @map("_id") @db.ObjectId
-  action    String   // e.g. "CREATE_PRODUCT", "UPDATE_CATEGORY"
-  target    String   // ID of the target object
-  userId    String   @db.ObjectId
-  timestamp DateTime @default(now())
+enum ShopStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  REFUNDED
 }
 
 enum ReactionType {
   LIKE
   DISLIKE
+}
+
+// Which angle / view of the product an image shows
+enum ImageView {
+  FRONT
+  BACK
+  LEFT
+  RIGHT
+  TOP
+  BOTTOM
+  DETAIL
+  LIFESTYLE
+  OTHER
 }
 
 enum ImageType {
@@ -45,105 +62,303 @@ enum ImageType {
 }
 
 model User {
-  id       String @id @default(auto()) @map("_id") @db.ObjectId
+  id       String @id @default(uuid())
   email    String @unique
   password String
   role     Role   @default(USER)
 
+  // Bumped on logout-all / password change / password reset: every access
+  // token carrying an older version is rejected immediately.
+  tokenVersion      Int       @default(0)
+  passwordChangedAt DateTime?
+  emailVerified     Boolean   @default(false)
+  emailVerifiedAt   DateTime?
+
+  refreshTokens       RefreshToken[]
+  passwordResetTokens PasswordResetToken[]
+  emailCodes          EmailVerificationCode[]
+
+  shop     Shop?
+  payments Payment[]
+
   orders    Order[]
+  comments  Comment[]
+  replies   CommentReply[]
+  reactions CommentReaction[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
 
-model Product {
-  id          String   @id @default(auto()) @map("_id") @db.ObjectId
-  name        String
+// Opaque refresh tokens (only the SHA-256 hash is stored). Rotated on every
+// refresh; tokens in one login session share a familyId so reuse of a rotated
+// token revokes the whole family.
+model RefreshToken {
+  id         String    @id @default(uuid())
+  tokenHash  String    @unique
+  familyId   String
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  replacedBy String?
+  userAgent  String?
+  ip         String?
+  createdAt  DateTime  @default(now())
+
+  @@index([userId])
+  @@index([familyId])
+}
+
+// Single-use password reset tokens (only the SHA-256 hash is stored).
+model PasswordResetToken {
+  id        String    @id @default(uuid())
+  tokenHash String    @unique
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+}
+
+// 6-digit email verification codes (only an HMAC of the code is stored).
+model EmailVerificationCode {
+  id        String    @id @default(uuid())
+  codeHash  String
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  attempts  Int       @default(0)
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+}
+
+// A seller's storefront. One shop per seller; products belong to a shop.
+model Shop {
+  id          String     @id @default(uuid())
+  name        String     @unique
+  slug        String     @unique
   description String?
-  
-  categoryId  String   @db.ObjectId
-  category    Category @relation(fields: [categoryId], references: [id])
-  
-  brand       String?
+  logo        String?
+  status      ShopStatus @default(ACTIVE)
 
-  price       Float    @default(0)
-  stock       Int      @default(0)
-  orderCount  Int      @default(0)
+  ownerId String @unique
+  owner   User   @relation(fields: [ownerId], references: [id], onDelete: Restrict)
 
-  variants   Variant[]
-  images     File[]
-  comments   Comment[]
+  products   Product[]
   orderItems OrderItem[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
 
-type Variant {
-  id    String @default(uuid())
-  color String
-  size  String?
-  sku   String
-  price Float
-  stock Int
-  images File[]
-  createdAt DateTime @default(now())
+model Category {
+  id          String    @id @default(uuid())
+  name        String    @unique
+  description String?
+  products    Product[]
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 }
 
-type File {
-  url    String
-  format ImageType
-  size   Int
-  createdAt DateTime @default(now())
+model Log {
+  id        String   @id @default(uuid())
+  action    String // e.g. "CREATE_PRODUCT", "UPDATE_CATEGORY"
+  target    String // ID of the target record
+  userId    String
+  timestamp DateTime @default(now())
+
+  @@index([userId])
 }
 
-type Comment {
-  id        String   @default(uuid())
+model Product {
+  id          String  @id @default(uuid())
+  name        String
+  description String?
+  brand       String?
+
+  categoryId String
+  category   Category @relation(fields: [categoryId], references: [id])
+
+  // Null = sold by the platform itself (admin-created)
+  shopId String?
+  shop   Shop?   @relation(fields: [shopId], references: [id], onDelete: Restrict)
+
+  price      Float @default(0)
+  stock      Int   @default(0)
+  orderCount Int   @default(0)
+
+  // Gallery: a complete product has at least MIN_PRODUCT_IMAGES views (see src/config/images.js)
+  images    ProductImage[]
+  // Small square preview used in listings / cards
+  thumbnail String?
+
+  variants   Variant[]
+  comments   Comment[]
+  orderItems OrderItem[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([categoryId])
+  @@index([shopId])
+  @@index([price])
+}
+
+model Variant {
+  id        String  @id @default(uuid())
+  productId String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  color     String
+  size      String?
+  sku       String  @unique
+  price     Float
+  stock     Int
+  thumbnail String?
+
+  images     ProductImage[]
+  orderItems OrderItem[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([productId])
+}
+
+// One image of a product gallery (productId) or of a variant (variantId)
+model ProductImage {
+  id String @id @default(uuid())
+
+  productId String?
+  product   Product? @relation(fields: [productId], references: [id], onDelete: Cascade)
+  variantId String?
+  variant   Variant? @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  url      String
+  publicId String? // Cloudinary public_id, used to delete the asset
+  view     ImageView?
+  format   ImageType
+  size     Int        @default(0)
+  position Int        @default(0) // display order in the gallery
+
+  createdAt DateTime @default(now())
+
+  @@index([productId])
+  @@index([variantId])
+}
+
+model Comment {
+  id        String  @id @default(uuid())
   content   String
   rating    Int?
-  userId    String   @db.ObjectId
+  productId String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
   reactions CommentReaction[]
   replies   CommentReply[]
-  createdAt DateTime @default(now())
+  createdAt DateTime          @default(now())
+
+  @@index([productId])
 }
 
-type CommentReply {
-  id        String   @default(uuid())
+model CommentReply {
+  id        String   @id @default(uuid())
   content   String
-  userId    String   @db.ObjectId
+  commentId String
+  comment   Comment  @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   createdAt DateTime @default(now())
 }
 
-type CommentReaction {
-  id        String   @default(uuid())
-  userId    String   @db.ObjectId
+model CommentReaction {
+  id        String       @id @default(uuid())
+  commentId String
+  comment   Comment      @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   type      ReactionType
-  createdAt DateTime @default(now())
+  createdAt DateTime     @default(now())
+
+  @@unique([commentId, userId])
 }
 
 model Order {
-  id String @id @default(auto()) @map("_id") @db.ObjectId
+  id String @id @default(uuid())
 
-  userId String @db.ObjectId
+  userId String
   user   User   @relation(fields: [userId], references: [id])
 
   items  OrderItem[]
-  total  Float
-  status String // PENDING, PAID, SHIPPED, etc.
+  total  Float       @default(0)
+  status OrderStatus @default(PENDING)
+
+  // { fullName, phone, line1, line2?, city, state?, postalCode?, country }
+  shippingAddress Json?
+  // Stock is reserved when the order is placed; unpaid orders are cancelled
+  // (and restocked) after this time.
+  expiresAt       DateTime?
+  paidAt          DateTime?
+  cancelledAt     DateTime?
+
+  payments Payment[]
 
   createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, status])
 }
 
 model OrderItem {
-  id String @id @default(auto()) @map("_id") @db.ObjectId
+  id String @id @default(uuid())
 
-  orderId String @db.ObjectId
-  order   Order  @relation(fields: [orderId], references: [id])
+  orderId String
+  order   Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
 
-  productId String  @db.ObjectId
+  productId String
   product   Product @relation(fields: [productId], references: [id])
 
-  variantId String? // Just a string now since Variant is a composite type embedded inside Product
+  variantId String?
+  variant   Variant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+
+  // Shop that sold this line (snapshot), so sellers can see their sales
+  shopId String?
+  shop   Shop?   @relation(fields: [shopId], references: [id], onDelete: SetNull)
 
   quantity Int
-  price    Float
+  price    Float // unit price at the time of purchase
+
+  @@index([orderId])
+  @@index([productId])
+  @@index([shopId])
+}
+
+// Dummy card payments. Only the brand and last 4 digits are stored, never the card number or CVC.
+model Payment {
+  id          String        @id @default(uuid())
+  reference   String        @unique // e.g. pay_3f9c...
+  orderId     String
+  order       Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User          @relation(fields: [userId], references: [id])
+  amount      Float
+  currency    String        @default("USD")
+  status      PaymentStatus @default(PENDING)
+  provider    String        @default("dummy")
+  cardBrand   String?
+  cardLast4   String?
+  failureCode String?
+  refundedAt  DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@index([orderId])
+  @@index([userId])
 }

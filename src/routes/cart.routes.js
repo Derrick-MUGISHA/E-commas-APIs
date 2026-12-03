@@ -3,15 +3,10 @@
 const express = require('express');
 const { getCart, addToCart, updateCartItem, removeFromCart, clearCart } = require('../controller/Cart.controller');
 const { authenticate } = require('../middleware/Auth.middleware');
+const { validateSchema } = require('../middleware/Zod.middleware');
+const { addToCartSchema, updateCartItemSchema } = require('../validations/schemas');
 
 const router = express.Router();
-
-/**
- * @swagger
- * tags:
- *   name: Cart
- *   description: authenticated shopping cart management
- */
 
 /**
  * @swagger
@@ -20,7 +15,7 @@ const router = express.Router();
  *     tags: [Cart]
  *     summary: View my shopping cart
  *     security:
- *       - BearerAuth: []
+ *       - CookieAuth: []
  *     responses:
  *       200:
  *         description: Success
@@ -34,14 +29,14 @@ router.get('/', authenticate, getCart);
  *     tags: [Cart]
  *     summary: Add product variant to cart
  *     security:
- *       - BearerAuth: []
+ *       - CookieAuth: []
  *     requestBody:
  *       required: true
  *       content:
  *         application/json:
  *           schema:
  *             type: object
- *             required: [productId, variantId, quantity]
+ *             required: [productId]
  *             properties:
  *               productId: { type: string }
  *               variantId: { type: string }
@@ -50,7 +45,7 @@ router.get('/', authenticate, getCart);
  *       200:
  *         description: Success
  */
-router.post('/items', authenticate, addToCart);
+router.post('/items', authenticate, validateSchema(addToCartSchema), addToCart);
 
 /**
  * @swagger
@@ -59,7 +54,7 @@ router.post('/items', authenticate, addToCart);
  *     tags: [Cart]
  *     summary: Update item quantity in cart
  *     security:
- *       - BearerAuth: []
+ *       - CookieAuth: []
  *     parameters:
  *       - in: path
  *         name: itemId
@@ -77,7 +72,7 @@ router.post('/items', authenticate, addToCart);
  *       200:
  *         description: Success
  */
-router.patch('/items/:itemId', authenticate, updateCartItem);
+router.patch('/items/:itemId', authenticate, validateSchema(updateCartItemSchema), updateCartItem);
 
 /**
  * @swagger
@@ -86,7 +81,7 @@ router.patch('/items/:itemId', authenticate, updateCartItem);
  *     tags: [Cart]
  *     summary: Remove item from cart
  *     security:
- *       - BearerAuth: []
+ *       - CookieAuth: []
  *     parameters:
  *       - in: path
  *         name: itemId
@@ -105,7 +100,7 @@ router.delete('/items/:itemId', authenticate, removeFromCart);
  *     tags: [Cart]
  *     summary: Clear entire cart
  *     security:
- *       - BearerAuth: []
+ *       - CookieAuth: []
  *     responses:
  *       200:
  *         description: Success

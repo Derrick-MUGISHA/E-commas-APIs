@@ -1,6 +1,11 @@
 node_modules
-# Keep environment variables out of version control
+npm-debug.log*
+
+# Environment files hold secrets: never commit them
 .env
+.env.*
+# ...except the templates
+!.env.example
+!.env.production.example
 
 /src/generated/prisma
-prisma/data/categories.json

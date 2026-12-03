@@ -6,7 +6,8 @@ const { logAction } = require('../utils/logger');
 
 const getCategories = async (req, res, next) => {
   try {
-    const { page = 1, limit = 10 } = req.query;
+    const page = Math.max(Number(req.query.page) || 1, 1);
+    const limit = Math.min(Math.max(Number(req.query.limit) || 10, 1), 100);
     const skip = (Number(page) - 1) * Number(limit);
 
     const [total, categories] = await Promise.all([

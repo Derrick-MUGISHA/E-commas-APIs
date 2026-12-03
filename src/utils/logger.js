@@ -20,7 +20,7 @@ const logAction = async (action, target, userId) => {
       }
     });
   } catch (error) {
-    console.error('❌ Logging Error:', error.message);
+    console.error('Logging Error:', error.message);
     // We don't want to fail the main request if logging fails, but we record it locally.
   }
 };
