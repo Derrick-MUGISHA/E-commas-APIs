@@ -17,6 +17,8 @@ const sendPaginated = (res, data, total, page, limit) => {
       limit: Number(limit),
       total,
       pages: Math.ceil(total / limit),
+      hasNextPage: page * limit < total,
+      hasPrevPage: page > 1,
     },
   });
 };

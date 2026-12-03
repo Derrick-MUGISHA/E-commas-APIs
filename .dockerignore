@@ -3,9 +3,12 @@ npm-debug.log
 Dockerfile
 docker-compose.yml
 .git
+.github
+.idea
+.vscode
 .env
-prisma/data
-api_test_results.md
-audit_script.sh
+.env.*
+!.env.example
+test
 *.png
 *.webp

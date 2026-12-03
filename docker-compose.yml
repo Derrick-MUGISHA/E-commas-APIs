@@ -1,16 +1,54 @@
-version: '3.8'
+# Production-style stack: API + PostgreSQL.
+# docker compose --env-file .env.production up --build -d
+# Using a managed database (Neon, Supabase, RDS, ...)? Point DATABASE_URL at it and run only the app:
+# docker compose --env-file .env.production up --build -d app --no-deps
 
 services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ecomus}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your env file}
+      POSTGRES_DB: ${POSTGRES_DB:-ecomus}
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    # Not published to the host by default; uncomment for local access
+    # ports:
+    #   - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
   app:
     build: .
+    image: ecomus-api:latest
     container_name: ecomus-api-service
-    restart: always
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
     ports:
-      - "3000:3000"
+      - "${PORT:-3000}:3000"
     env_file:
-      - .env
+      - ${ENV_FILE:-.env.production}
     environment:
-      - NODE_ENV=production
+      NODE_ENV: production
+      PORT: 3000
+      # DATABASE_URL from the env file wins (managed database). When it is empty, the entrypoint
+      # connects to the bundled db service using these settings.
+      POSTGRES_HOST: db
+      POSTGRES_USER: ${POSTGRES_USER:-ecomus}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+      POSTGRES_DB: ${POSTGRES_DB:-ecomus}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
     logging:
       driver: "json-file"
       options:
@@ -18,5 +56,4 @@ services:
         max-file: "3"
 
 volumes:
-  # Optional: persistent storage for local assets if needed
-  uploads:
+  pg-data:

@@ -1,14 +1,15 @@
 const { PrismaClient } = require('@prisma/client');
 
 const prisma = new PrismaClient({
-  log: ['info', 'warn', 'error'],
+  // Query errors are logged by the error middleware (only 5xx), so expected 4xx cases stay quiet
+  log: ['warn'],
 });
 
 // Explicit connection test for diagnostics
 prisma.$connect()
-  .then(() => console.log('🟢 MongoDB Connection Successful (Prisma)'))
+  .then(() => console.log('PostgreSQL connection successful (Prisma)'))
   .catch((err) => {
-    console.error('🔴 MongoDB Connection Error:', err.message);
+    console.error('PostgreSQL connection error:', err.message);
     process.exit(1);
   });
 
